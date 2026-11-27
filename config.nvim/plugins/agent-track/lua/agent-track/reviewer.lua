@@ -9,7 +9,7 @@ local DEF_HL = { AgentTrackComment = "DiagnosticVirtualTextInfo", AgentTrackAppr
 local DEF_KEYS = { next_subcommit = { "<D-j>", "<leader>tj", "]c" }, prev_subcommit = { "<D-k>", "<leader>tk", "[c" },
   next_file = "J", prev_file = "K", next_touch_file = "]f", prev_touch_file = "[f",
   approve = { "A", "<leader>ta" }, approve_comment = "<leader>tc", approve_prefix = "<leader>tA", reject = { "R", "<leader>tx" },
-  sync = "<leader>ts", panel = "<leader>tp", comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c" }
+  sync = "<leader>ts", panel = "<leader>tp", comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c", open_source = "gf" }
 local S = { session = nil, root = nil, tab = nil, sha = nil, index = 0, touch_idx = 1 }
 local function track() return require("agent-track") end
 local function pane() return require("agent-track.pane") end
@@ -91,6 +91,15 @@ local OPS = {
   undo = function(t, _, s, cb) check(t.undo(s)); cb() end, fetch = function(t, _, s, cb) check(t.fetch(s)); cb() end,
 }
 local function run_op(op, sha, s, cb) OPS[op](track(), sha, s, cb or function() end) end
+local function codediff_gf(buf) -- codediff's own buffer-local gf ("Open buffer in previous tab"), if this buffer has it
+  local m = vim.api.nvim_buf_call(buf, function() return vim.fn.maparg("gf", "n", false, true) end)
+  return (m.buffer == 1 and m.callback and (m.desc or ""):find("previous tab", 1, true)) and m.callback or nil
+end
+local function is_diff_buf(buf) -- a buffer shown as one of the two diff sides of the tab's CodeDiff session
+  local okl, lc = pcall(require, "codediff.ui.lifecycle"); if not okl then return false end
+  local s = lc.get_session(vim.api.nvim_get_current_tabpage()); if not s then return false end
+  return buf == s.original_bufnr or buf == s.modified_bufnr
+end
 local function install_buf_keymaps(buf)
   if not buf or not vim.api.nvim_buf_is_valid(buf) or vim.bo[buf].buftype == "prompt" or (vim.bo[buf].filetype or ""):find("^snacks_") then return end
   local km, refresh = (get_cfg()).keymaps, function() if S.sha then M.open(S.sha, { session = S.session }) end end
@@ -113,6 +122,7 @@ local function install_buf_keymaps(buf)
       if ex then require("codediff.ui.explorer").toggle_visibility(ex) end
     end,
     toggle_pane = function() pane().toggle(vim.api.nvim_get_current_tabpage()) end,
+    open_source = function() M.open_source() end,
     sync = function()
       local app = vim.iter(fetch_list(S.session).items or {}):any(function(x) return x.review_status == "approved" end)
       run_op(app and "sync" or "sync_prefix", S.sha, S.session, refresh)
@@ -123,7 +133,7 @@ local function install_buf_keymaps(buf)
   local ROW = { approve = true, reject = true, comment = true }
   for name, fn in pairs(acts) do -- each keymap option is one lhs or a list of lhs
     for _, lhs in ipairs(type(km[name]) == "table" and km[name] or { km[name] }) do
-      if type(lhs) == "string" and lhs ~= "" and not (is_pane and ROW[name] and #lhs == 1) then
+      if type(lhs) == "string" and lhs ~= "" and not (is_pane and ROW[name] and #lhs == 1) and not (name == "open_source" and is_diff_buf(buf) and codediff_gf(buf)) then
         vim.keymap.set("n", lhs, fn, { buffer = buf, silent = true, nowait = true, desc = "AgentTrack: " .. (name:gsub("_", " ")) })
         if name == "comment" then vim.keymap.set("x", lhs, function() M.comment_here(true) end, { buffer = buf, silent = true, nowait = true, desc = "AgentTrack: comment on selected lines" }) end
       end
@@ -162,6 +172,11 @@ local function ensure_setup()
       install_buf_keymaps(ev.buf)
     end
   end })
+  -- codediff (re)installs its own buffer keys asynchronously after each render, which can clobber ours on the explorer
+  -- (its gf there is a silent no-op): re-install when a review-tab window gains focus, i.e. right before a key is used.
+  vim.api.nvim_create_autocmd("WinEnter", { group = S.augroup, callback = function()
+    if vim.t.agent_track_tab and vim.api.nvim_win_get_config(0).relative == "" then install_buf_keymaps(vim.api.nvim_get_current_buf()) end
+  end })
   -- codediff swaps a new buffer into the diff window on every file switch, often while the explorer has focus (no
   -- BufEnter there): install on BufWinEnter for any window of a [track] tab, after codediff's own keymap setup.
   vim.api.nvim_create_autocmd("BufWinEnter", { group = S.augroup, callback = function(ev)
@@ -192,6 +207,8 @@ local function ensure_setup()
   vim.api.nvim_create_autocmd("User", { group = S.augroup, pattern = "CodeDiffFileSelect", callback = function()
     local tab = vim.api.nvim_get_current_tabpage(); if not vim.t[tab].agent_track_tab then return end
     vim.defer_fn(function()
+      -- codediff re-installs its own keys on every file select (overwriting e.g. the tree's gf): re-install ours after it
+      for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do if vim.api.nvim_win_get_config(w).relative == "" then install_buf_keymaps(vim.api.nvim_win_get_buf(w)) end end
       render_comments(tab)
       local okl, lc = pcall(require, "codediff.ui.lifecycle"); local ex = okl and lc.get_explorer(tab) or nil
       local it = vim.iter(S.items or {}):find(function(x) return x.sha == vim.t[tab].agent_track_sha end)
@@ -280,6 +297,18 @@ local function open_view(it, idx, total, touch_idx, file_only)
     tag_tab(S.tab)
   end
   return { ok = true, sha = it.sha, index = idx, touch_index = touch_idx, file = cur_file, header = header, tab = S.tab }
+end
+--- gf: open the real working-tree file of the shown diff in the previous tab, cursor on the same line (codediff's
+--- own `gf`, which only exists on the diff buffers). From the file tree or the pane it runs on the diff window.
+--- The review buffers are revisions, not files, so LSP never attaches there; it does in the file opened this way.
+function M.open_source()
+  local okl, lc = pcall(require, "codediff.ui.lifecycle"); local s = okl and lc.get_session(vim.api.nvim_get_current_tabpage()) or nil
+  if not s then return vim.notify("agent-track: no diff in this tab", vim.log.levels.WARN) end
+  local w = (s.modified_win and vim.api.nvim_win_is_valid(s.modified_win)) and s.modified_win or s.original_win
+  if not (w and vim.api.nvim_win_is_valid(w)) then return vim.notify("agent-track: no diff window", vim.log.levels.WARN) end
+  local cb = codediff_gf(vim.api.nvim_win_get_buf(w))
+  if not cb then return vim.notify("agent-track: codediff gf is not available here", vim.log.levels.WARN) end
+  vim.api.nvim_set_current_win(w); cb()
 end
 --- <leader>tq: comment on the cursor line (normal) or the selected lines (visual) of the open subcommit.
 function M.comment_here(visual)

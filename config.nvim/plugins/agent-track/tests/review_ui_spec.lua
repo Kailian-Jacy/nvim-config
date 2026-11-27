@@ -333,5 +333,18 @@ vim.ui.input = function(_, cb) cb("whole slice ok?") end
 api.nvim_set_current_win(explorer().winid); press(explorer().bufnr, "m")
 local nn = note(L, nav.sha); check(nn and #nn.comments == 1 and nn.comments[1].path == nil and nn.comments[1].body == "whole slice ok?", "m in the file tree writes a subcommit-level comment")
 
+
+-- gf: the real working-tree file (where LSP attaches) opens in the previous tab at the same line; also from the tree
+local home_tab = api.nvim_list_tabpages()[1]
+sh({ "git", "-C", L, "fetch", "-q", R, "refs/subcommits/demo/agent:refs/subcommits/demo/agent" }); sh({ "git", "-C", L, "checkout", "-q", "--detach", "refs/subcommits/demo/agent" })
+rv.open(nav.sha, { session = "demo" }); check(opened(nav.sha), "reopen the 3-file subcommit")
+local rtab = cur(); local mw = lc.get_session(rtab).modified_win
+eq((map(api.nvim_win_get_buf(mw), "gf").desc or ""), "Open buffer in previous tab", "diff buffer keeps codediff's own gf")
+api.nvim_set_current_win(explorer().winid); vim.wait(50) -- WinEnter re-installs after codediff's async key setup
+check((map(explorer().bufnr, "gf").desc or ""):find("AgentTrack", 1, true) ~= nil, "the file tree gets a gf (re-installed on focus)")
+press(explorer().bufnr, "gf"); vim.wait(400)
+check(cur() == home_tab and api.nvim_buf_get_name(0):sub(-#"nav/z.lua") == "nav/z.lua" and vim.bo.buftype == "", "gf from the tree opens the real file in the previous tab")
+api.nvim_set_current_tabpage(rtab)
+
 io.write(string.format("review_ui_spec: %d passed, %d failed\n", passed, failed))
 vim.fn.delete(tmp, "rf"); os.exit(failed > 0 and 1 or 0)

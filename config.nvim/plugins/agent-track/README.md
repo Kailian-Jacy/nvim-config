@@ -112,6 +112,7 @@ require("agent-track").setup({
       comment = { "m", "<leader>tq" },          -- normal: cursor line; visual: selected lines
       toggle_explorer = "b",                    -- file tree
       toggle_pane = "c",                        -- subcommit pane
+      open_source = "gf",                       -- real file in the previous tab (LSP works there)
     },
   },
   statusline = { enabled = true, format = nil },
@@ -158,6 +159,7 @@ require("agent-track").setup({
 | | `R` / `<leader>tA` | Reject (optional reason), then open the next pending subcommit / Prefix-approve `1..k` |
 | | `m` | Comment on the cursor line, or (visual) the selected lines; outside a diff window a subcommit-level comment; appended, does not change the review status |
 | | `b` / `c` | Toggle the file tree / the subcommit pane |
+| | `gf` | Open the real working-tree file in the previous tab at the same line (also from the tree / pane). The diff buffers are revisions, so LSP attaches only there |
 | | `<leader>ts` / `<leader>tp` | Sync / Open review panel |
 | **Subcommit pane** | `<CR>` / `o` | Open the subcommit under the cursor |
 | | `A`/`a` / `C` / `R`/`x` / `m` | Approve / Approve with a comment / Reject / Comment on the row under the cursor |
