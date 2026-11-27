@@ -168,7 +168,7 @@ old side stays a `codediff://` revision buffer). The real file is `nomodifiable`
 while a review-tab window shows it. `:AgentTrack detach` / closing the review
 restores the branch or commit that was checked out before (only if HEAD is
 still at the subcommit). `reviewer.checkout`: `"auto"` (default) only when the
-tracked tree is clean — untracked files are fine — else the revision-vs-revision
+tracked tree is clean (untracked files are fine), else the revision-vs-revision
 diff; `"always"` additionally warns when it cannot; `"never"` never touches the
 working tree.
 
