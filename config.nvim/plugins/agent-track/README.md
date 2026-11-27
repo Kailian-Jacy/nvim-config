@@ -44,6 +44,7 @@ All session state lives under `<ref_prefix>/<session>/` (default `refs/subcommit
 - `Subcommit-Id: sc-YYYYMMDDHHMMSS-xxxx` — stable logical identity across history rewrites.
 - `Touch-Order: path/a.lua, path/b.lua` — causal reading sequence stepped by `]f` / `[f`.
 - Line comments: `m` (`<leader>tq`) on a line or a visual selection appends `{"t":"comment","path","side","line","end_line","body"}` to the subcommit's note. Any number per subcommit, independent of approve/reject; shown as end-of-line virtual text, a `💬n` count in the pane and in the `p` float; the agent reads them in `agent_track.py inbox` as `path:line`.
+- Review checkout: opening a subcommit checks the working tree out at it (detached) and diffs parent vs working tree, so the new side is the real file (LSP works; read-only while shown). Close/detach restores the previous branch. `reviewer.checkout = "auto"` (clean tracked tree only) | `"always"` | `"never"`.
 - Notes are append-only JSONL (`{"t":"review",...}` latest wins, `{"t":"comment",...}`); fetch merges both sides' lines (`cat_sort_uniq`) and notes are pushed without force. Legacy single-object notes still read.
 - Approvals can carry a comment (`<leader>tc`); a reject reason (`<leader>tx`) is optional.
 
@@ -95,6 +96,7 @@ require("agent-track").setup({
     tab_prefix = "[track]",
     reuse_tab = true,
     open_on_attach = true,                       -- :AgentTrack attach opens the first pending subcommit
+    checkout = "auto",                           -- check the working tree out at the open subcommit (real file = LSP); "always" | "never"
     pane = { enabled = true, position = "bottom", max_height = 5 }, -- full-width bottom list; "explorer" = under the file tree
     keymaps = {                                  -- each value: one lhs or a list of lhs
       next_subcommit = { "<D-j>", "<leader>tj", "]c" },

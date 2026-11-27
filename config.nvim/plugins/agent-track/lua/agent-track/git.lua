@@ -133,6 +133,17 @@ function M.notes_by_subcommit_id(root, notes_arg)
   end
   return by_id
 end
+--- Tracked modifications (staged or unstaged); untracked files are fine for a detached checkout.
+function M.worktree_dirty(root)
+  local r = M.run(root, { "status", "--porcelain", "--untracked-files=no" }, { ident = false })
+  return not r.ok or vim.trim(r.stdout) ~= ""
+end
+function M.head_info(root)
+  local b = M.run(root, { "symbolic-ref", "--quiet", "--short", "HEAD" }, { ident = false })
+  return { sha = M.rev_parse(root, "HEAD"), branch = b.ok and vim.trim(b.stdout) ~= "" and vim.trim(b.stdout) or nil }
+end
+function M.checkout_detached(root, sha) return M.run(root, { "checkout", "--quiet", "--detach", sha }, { ident = false }) end
+function M.checkout_ref(root, ref) return M.run(root, { "checkout", "--quiet", ref }, { ident = false }) end
 function M.find_item(items, target)
   if target == nil or target == "" then return nil elseif type(target) == "number" then return items[target] end
   local s = tostring(target)

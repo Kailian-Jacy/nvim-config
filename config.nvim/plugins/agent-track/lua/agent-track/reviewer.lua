@@ -10,12 +10,12 @@ local DEF_KEYS = { next_subcommit = { "<D-j>", "<leader>tj", "]c" }, prev_subcom
   next_file = "J", prev_file = "K", next_touch_file = "]f", prev_touch_file = "[f",
   approve = { "A", "<leader>ta" }, approve_comment = "<leader>tc", approve_prefix = "<leader>tA", reject = { "R", "<leader>tx" },
   sync = "<leader>ts", panel = "<leader>tp", comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c", open_source = "gf" }
-local S = { session = nil, root = nil, tab = nil, sha = nil, index = 0, touch_idx = 1 }
+local S = { session = nil, root = nil, tab = nil, sha = nil, index = 0, touch_idx = 1, co = nil, ro = {} } -- co: { root, sha, orig = { sha, branch } }
 local function track() return require("agent-track") end
 local function pane() return require("agent-track.pane") end
 local function get_cfg()
   local ok, t = pcall(track); local c = ok and t.get_config and t.get_config() or {}; local r = c.reviewer or {}
-  return { tab_prefix = r.tab_prefix or "[track]", reuse_tab = r.reuse_tab ~= false, keymaps = vim.tbl_extend("force", DEF_KEYS, r.keymaps or {}) }, c
+  return { tab_prefix = r.tab_prefix or "[track]", reuse_tab = r.reuse_tab ~= false, checkout = r.checkout or "auto", keymaps = vim.tbl_extend("force", DEF_KEYS, r.keymaps or {}) }, c
 end
 local function ask(p, cb) if #vim.api.nvim_list_uis() > 0 or vim.ui.input ~= BUILTIN_INPUT then return vim.ui.input({ prompt = p }, cb) end; cb("") end
 local function check(r) if type(r) == "table" and r.ok == false and r.error then vim.notify("agent-track: " .. r.error, vim.log.levels.WARN) end; return r end
@@ -91,6 +91,45 @@ local OPS = {
   undo = function(t, _, s, cb) check(t.undo(s)); cb() end, fetch = function(t, _, s, cb) check(t.fetch(s)); cb() end,
 }
 local function run_op(op, sha, s, cb) OPS[op](track(), sha, s, cb or function() end) end
+-- Review-mode checkout: switch the working tree to the subcommit (detached), so the diff's new side is the real file
+-- on disk and LSP/treesitter work there. Only when the tracked tree is clean (untracked files are fine); otherwise the
+-- revision-vs-revision diff is used. The original branch/commit is restored on close/detach.
+local function checkout_for(it, mode)
+  local g = require("agent-track.git"); local root = S.root
+  if mode == "never" or not root or not it or not it.sha then return false end
+  local head = g.head_info(root)
+  if head.sha == it.sha then S.co = S.co or { root = root, sha = it.sha, orig = { sha = it.sha } }; S.co.sha = it.sha; return true end
+  if g.worktree_dirty(root) then
+    if mode == "always" then vim.notify("agent-track: working tree has tracked changes; not checking out " .. (it.short_sha or it.sha:sub(1, 7)), vim.log.levels.WARN) end
+    return false
+  end
+  local orig = (S.co and S.co.root == root) and S.co.orig or { sha = head.sha, branch = head.branch }
+  local r = g.checkout_detached(root, it.sha)
+  if not r.ok then vim.notify("agent-track: checkout failed: " .. vim.trim(r.stderr), vim.log.levels.WARN); return false end
+  S.co = { root = root, sha = it.sha, orig = orig }
+  return true
+end
+local function restore_checkout()
+  local co = S.co; if not co then return end
+  S.co = nil
+  local g = require("agent-track.git")
+  if g.rev_parse(co.root, "HEAD") ~= co.sha then return end -- the user moved HEAD themselves: leave it
+  local target = co.orig.branch or co.orig.sha; if not target or target == co.sha then return end
+  local r = g.checkout_ref(co.root, target)
+  if not r.ok then vim.notify("agent-track: could not restore " .. target .. ": " .. vim.trim(r.stderr), vim.log.levels.WARN) end
+end
+M.restore_checkout = restore_checkout
+local function restore_ro(only_buf) -- give real-file buffers their 'modifiable' back once no review-tab window shows them
+  for buf, was in pairs(S.ro) do
+    if only_buf == nil or buf == only_buf then
+      local shown = false
+      for _, w in ipairs(vim.api.nvim_buf_is_valid(buf) and vim.fn.win_findbuf(buf) or {}) do
+        local t = vim.api.nvim_win_get_tabpage(w); if vim.api.nvim_tabpage_is_valid(t) and vim.t[t].agent_track_tab then shown = true end
+      end
+      if not shown then if vim.api.nvim_buf_is_valid(buf) then vim.bo[buf].modifiable = was end; S.ro[buf] = nil end
+    end
+  end
+end
 local function codediff_gf(buf) -- codediff's own buffer-local gf ("Open buffer in previous tab"), if this buffer has it
   local m = vim.api.nvim_buf_call(buf, function() return vim.fn.maparg("gf", "n", false, true) end)
   return (m.buffer == 1 and m.callback and (m.desc or ""):find("previous tab", 1, true)) and m.callback or nil
@@ -183,9 +222,18 @@ local function ensure_setup()
     vim.schedule(function()
       if not vim.api.nvim_buf_is_valid(ev.buf) then return end
       for _, w in ipairs(vim.fn.win_findbuf(ev.buf)) do
-        if vim.t[vim.api.nvim_win_get_tabpage(w)].agent_track_tab and vim.api.nvim_win_get_config(w).relative == "" then install_buf_keymaps(ev.buf); return end
+        if vim.t[vim.api.nvim_win_get_tabpage(w)].agent_track_tab and vim.api.nvim_win_get_config(w).relative == "" then
+          install_buf_keymaps(ev.buf)
+          -- a real file shown as the diff's new side (review checkout): read-only while it is in the review tab
+          if vim.bo[ev.buf].buftype == "" and vim.api.nvim_buf_get_name(ev.buf) ~= "" and S.ro[ev.buf] == nil then S.ro[ev.buf] = vim.bo[ev.buf].modifiable; vim.bo[ev.buf].modifiable = false end
+          return
+        end
       end
     end)
+  end })
+  vim.api.nvim_create_autocmd({ "BufWinLeave", "TabClosed" }, { group = S.augroup, callback = function(ev)
+    if ev.event == "BufWinLeave" and S.ro[ev.buf] == nil then return end
+    vim.schedule(function() restore_ro(ev.event == "BufWinLeave" and ev.buf or nil) end)
   end })
   -- ft-scoped plugin keys (e.g. lazy.nvim `ft = "rust"` maps for J) are installed on FileType, which fires when a review
   -- buffer gets its filetype and would shadow the review keys; re-install after every other FileType handler ran.
@@ -207,6 +255,7 @@ local function ensure_setup()
   vim.api.nvim_create_autocmd("User", { group = S.augroup, pattern = "CodeDiffFileSelect", callback = function()
     local tab = vim.api.nvim_get_current_tabpage(); if not vim.t[tab].agent_track_tab then return end
     vim.defer_fn(function()
+      if not vim.api.nvim_tabpage_is_valid(tab) then return end
       -- codediff re-installs its own keys on every file select (overwriting e.g. the tree's gf): re-install ours after it
       for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do if vim.api.nvim_win_get_config(w).relative == "" then install_buf_keymaps(vim.api.nvim_win_get_buf(w)) end end
       render_comments(tab)
@@ -281,7 +330,9 @@ local function open_view(it, idx, total, touch_idx, file_only)
     end })
     -- Always the explorer form: `:CodeDiff file <rev> <rev> <path>` is a usage error in codediff (nothing opens, and the
     -- [track] tab closed above left you on a [No Name] buffer). A file-only request reopens the explorer at that file.
-    local ok, err = pcall(vim.cmd, "CodeDiff " .. parent .. " " .. it.sha)
+    -- With the working tree checked out at the subcommit, diff parent vs WORKING: the new side is then the real file.
+    local on_disk = checkout_for(it, rcfg.checkout)
+    local ok, err = pcall(vim.cmd, on_disk and ("CodeDiff " .. parent) or ("CodeDiff " .. parent .. " " .. it.sha))
     if not ok then pcall(vim.api.nvim_del_augroup_by_id, grp); return { ok = false, error = tostring(err) } end
     local cur = vim.api.nvim_get_current_tabpage()
     if not opened and not before[cur] then finish(cur) elseif not opened and not package.loaded["codediff"] then S.tab, S.in_place = cur, true; tag_tab(cur) end
@@ -345,7 +396,8 @@ end
 M.next_subcommit, M.prev_subcommit, M.next_touch_file, M.prev_touch_file = function() return step_sc(1) end, function() return step_sc(-1) end, function() return step_tf(1) end, function() return step_tf(-1) end
 function M.close()
   if S.picker and not S.picker.closed then pcall(function() S.picker:close() end) end
-  local tab = S.tab; close_prev_tab(nil)
+  restore_checkout()
+  local tab = S.tab; close_prev_tab(nil); vim.schedule(restore_ro)
   if tab and vim.api.nvim_tabpage_is_valid(tab) then vim.t[tab].agent_track_tab, vim.t[tab].agent_track_header, vim.t[tab].tabname = nil, nil, nil end
   S.picker, S.tab, S.in_place = nil, nil, false; return { ok = true, closed = true }
 end

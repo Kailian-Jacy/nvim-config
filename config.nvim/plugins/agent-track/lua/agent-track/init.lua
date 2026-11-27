@@ -99,7 +99,11 @@ local function update_statusline(res)
 end
 function M.get_config() return config.get() end
 function M.attach(remote, opts) return M.init_session(remote, vim.tbl_extend("force", {}, opts or {}, { remote = remote })) end
-function M.detach(session) local s = config.resolve_session(session); watch.detach(session); return { ok = true, session = s, active = false } end
+function M.detach(session)
+  local s = config.resolve_session(session); watch.detach(session)
+  pcall(function() require("agent-track.reviewer").restore_checkout() end) -- review checkout: put the original branch back
+  return { ok = true, session = s, active = false }
+end
 function M.statusline() local cfg = config.get(); return (cfg.statusline and cfg.statusline.enabled ~= false) and (sl_cache or "") or "" end
 function M.sessions(opts)
   local _, _, info, err = ctx_of(nil, opts); if not info then return { ok = false, error = err, sessions = {} } end

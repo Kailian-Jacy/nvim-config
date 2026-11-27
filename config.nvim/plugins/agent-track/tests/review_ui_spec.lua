@@ -56,7 +56,11 @@ local function cur() return api.nvim_get_current_tabpage() end
 local function explorer() return lc.get_explorer(cur()) end
 local function map(buf, lhs) return api.nvim_buf_call(buf, function() return vim.fn.maparg(lhs, "n", false, true) end) end
 local function press(buf, lhs) local m = map(buf, lhs); check(m.buffer == 1 and m.callback ~= nil, "buffer-local mapping " .. lhs .. " in buf " .. buf); if m.callback then m.callback() end end
-local function opened(sha) return wait(function() local t = cur(); return vim.t[t].agent_track_sha == sha and explorer() and pane.get(t) and pane.get(t).win end) end
+local function diff_ready(t) -- the diff window shows rendered content, not codediff's "CodeDiff N.inline" placeholder
+  local s = lc.get_session(t); local w = s and s.modified_win; if not (w and api.nvim_win_is_valid(w)) then return false end
+  local b = api.nvim_win_get_buf(w); return not api.nvim_buf_get_name(b):match("CodeDiff %d+%.inline$") and api.nvim_buf_line_count(b) >= 1
+end
+local function opened(sha) return wait(function() local t = cur(); return vim.t[t].agent_track_sha == sha and explorer() and pane.get(t) and pane.get(t).win and diff_ready(t) end) end
 local function note(repo, sha) -- latest review event (+ newest comment body) from the append-only JSONL note
   local r = vim.system({ "git", "-C", repo, "notes", "--ref=subcommits/demo", "show", sha }, { text = true }):wait()
   if r.code ~= 0 then return nil end
@@ -345,6 +349,26 @@ check((map(explorer().bufnr, "gf").desc or ""):find("AgentTrack", 1, true) ~= ni
 press(explorer().bufnr, "gf"); vim.wait(400)
 check(cur() == home_tab and api.nvim_buf_get_name(0):sub(-#"nav/z.lua") == "nav/z.lua" and vim.bo.buftype == "", "gf from the tree opens the real file in the previous tab")
 api.nvim_set_current_tabpage(rtab)
+
+
+-- review checkout: opening a subcommit detaches the working tree at it; the new side is the real file (LSP territory),
+-- read-only while shown; close restores the original branch; a dirty tree falls back to revision-vs-revision
+sh({ "git", "checkout", "-q", "main" }, L)
+rv.open(nav.sha, { session = "demo" }); check(opened(nav.sha), "open with the tree on main")
+eq(sh({ "git", "rev-parse", "HEAD" }, L), nav.sha, "the working tree is checked out at the open subcommit (detached)")
+local mb = api.nvim_win_get_buf(lc.get_session(cur()).modified_win)
+check(vim.bo[mb].buftype == "" and api.nvim_buf_get_name(mb):sub(-#"nav/z.lua") == "nav/z.lua", "the diff's new side is the real file on disk")
+eq(vim.bo[mb].modifiable, false, "the real file is read-only while shown in the review tab")
+rv.close(); vim.wait(300)
+eq(sh({ "git", "symbolic-ref", "--short", "HEAD" }, L), "main", "close restores the original branch")
+check(vim.wait(1000, function() return vim.bo[mb].modifiable == true end), "close gives the file its modifiable back")
+write_L = function(path, txt) local f = assert(io.open(L .. "/" .. path, "w")); f:write(txt); f:close() end
+write_L("src/core/math.lua", "-- local edit\n")
+rv.open(nav.sha, { session = "demo" }); check(opened(nav.sha), "open with a dirty tree")
+eq(sh({ "git", "symbolic-ref", "--short", "HEAD" }, L), "main", "a dirty tracked tree is never checked out (auto)")
+mb = api.nvim_win_get_buf(lc.get_session(cur()).modified_win)
+check(vim.bo[mb].buftype ~= "" or api.nvim_buf_get_name(mb) == "", "dirty tree: revision-vs-revision diff (virtual new side)")
+rv.close(); sh({ "git", "checkout", "-q", "--", "src/core/math.lua" }, L)
 
 io.write(string.format("review_ui_spec: %d passed, %d failed\n", passed, failed))
 vim.fn.delete(tmp, "rf"); os.exit(failed > 0 and 1 or 0)

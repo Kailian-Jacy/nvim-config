@@ -160,6 +160,18 @@ where it does. They shadow `b` (word back), `c`, `J`, `K` and codediff's
 explorer `R`/`K` inside the `[track]` tab only.
 A subcommit opens at its `Touch-Order` #1 file; `]f`/`[f` stay in the same tab.
 
+Review Checkout~                                 *agent-track-checkout*
+Opening a subcommit checks the working tree out at it (`git checkout --detach`)
+and diffs its parent against the working tree, so the diff's new side is the
+real file on disk: LSP, treesitter and every file-based plugin work there (the
+old side stays a `codediff://` revision buffer). The real file is `nomodifiable`
+while a review-tab window shows it. `:AgentTrack detach` / closing the review
+restores the branch or commit that was checked out before (only if HEAD is
+still at the subcommit). `reviewer.checkout`: `"auto"` (default) only when the
+tracked tree is clean — untracked files are fine — else the revision-vs-revision
+diff; `"always"` additionally warns when it cannot; `"never"` never touches the
+working tree.
+
 Line Comments~                                   *agent-track-comments*
 `m` (`<leader>tq`) in a diff window comments the cursor line, or in Visual the
 selected lines. Inline (and the right side of side-by-side) is the subcommit's
@@ -274,6 +286,7 @@ Internal Lifecycle Autocmds~
     notify_on_arrival = true,
     reviewer = {
       tab_prefix = "[track]", reuse_tab = true, open_on_attach = true,
+      checkout = "auto", -- "always" | "never", see |agent-track-checkout|
       pane = { enabled = true, position = "bottom", max_height = 5 },
       keymaps = { -- each value: one lhs or a list of lhs
         next_subcommit = { "<D-j>", "<leader>tj", "]c" },

@@ -15,6 +15,8 @@ local DEFAULTS = {
   auto_save_before_sync = true, auto_sync_approved = false, notify_on_arrival = true,
   reviewer = {
     tab_prefix = "[track]", reuse_tab = true, open_on_attach = true, -- :AgentTrack attach opens the first pending subcommit
+    checkout = "auto", -- opening a subcommit checks the working tree out at it (detached) so the diff's new side is the real file (LSP);
+                       -- "auto": only when the tracked tree is clean, "always": warn when it is not, "never": revision-vs-revision only
     pane = { enabled = true, position = "bottom", max_height = 5 }, -- subcommit list: full-width bottom ("explorer": under the file tree)
     keymaps = { next_subcommit = { "<D-j>", "<leader>tj", "]c" }, prev_subcommit = { "<D-k>", "<leader>tk", "[c" },
       next_file = "J", prev_file = "K", next_touch_file = "]f", prev_touch_file = "[f", approve = { "A", "<leader>ta" }, approve_comment = "<leader>tc",
