@@ -393,12 +393,25 @@ function M.comment(sha_or_idx, body, loc, opts)
   local s, _, info, err = ctx_of(opts.session, opts); if not info then return { ok = false, error = err } end
   local lres = M.list(s, { cwd = info.root }); local it = git.find_item(lres.items or {}, sha_or_idx)
   if not it then return { ok = false, error = "subcommit not found: " .. tostring(sha_or_idx) } end
-  local ev = { t = "comment", body = body, subcommit_id = it.subcommit_id or "", path = loc.path, side = loc.path and (loc.side or "new") or nil,
-    line = loc.line, end_line = (loc.end_line and loc.end_line ~= loc.line) and loc.end_line or nil }
+  local ev = { t = "comment", id = string.format("%x%04x", os.time(), math.random(0, 0xffff)), body = body, subcommit_id = it.subcommit_id or "", path = loc.path,
+    side = loc.path and (loc.side or "new") or nil, line = loc.line, end_line = (loc.end_line and loc.end_line ~= loc.line) and loc.end_line or nil }
   local nr = git.append_note(info.root, config.notes_arg(s), it.sha, ev); if not nr.ok then return { ok = false, error = vim.trim(nr.stderr) } end
   if opts.push ~= false then queue_push(info.root, lres.remote, { config.notes_ref(s) }, opts.on_pushed) end
   M.list(s, { cwd = info.root }); emit("AgentTrackReviewed", "on_reviewed", { session = s, sha = it.sha, comment = true })
   return { ok = true, session = s, sha = it.sha, comment = ev }
+end
+--- Delete a comment: appends a {"t":"delete","id":..} tombstone (the original line is never rewritten).
+function M.delete_comment(sha_or_idx, comment_id, opts)
+  opts = opts or {}
+  if (comment_id or "") == "" then return { ok = false, error = "missing comment id" } end
+  local s, _, info, err = ctx_of(opts.session, opts); if not info then return { ok = false, error = err } end
+  local lres = M.list(s, { cwd = info.root }); local it = git.find_item(lres.items or {}, sha_or_idx)
+  if not it then return { ok = false, error = "subcommit not found: " .. tostring(sha_or_idx) } end
+  if not vim.iter(it.comments or {}):any(function(c) return c.id == comment_id end) then return { ok = false, error = "no such comment on " .. (it.short_sha or it.sha) } end
+  local nr = git.append_note(info.root, config.notes_arg(s), it.sha, { t = "delete", id = comment_id }); if not nr.ok then return { ok = false, error = vim.trim(nr.stderr) } end
+  if opts.push ~= false then queue_push(info.root, lres.remote, { config.notes_ref(s) }, opts.on_pushed) end
+  M.list(s, { cwd = info.root }); emit("AgentTrackReviewed", "on_reviewed", { session = s, sha = it.sha, comment = true })
+  return { ok = true, session = s, sha = it.sha, id = comment_id }
 end
 function M.review(sha_or_idx, status, opts)
   opts = opts or {}

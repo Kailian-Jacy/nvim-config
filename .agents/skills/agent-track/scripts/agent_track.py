@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Harness-agnostic Git shadow-ref subcommit CLI & Neovim RPC client for agent-track."""
 from __future__ import annotations
-import argparse, getpass, glob, json, os, shutil, subprocess, sys, tempfile, time
+import argparse, getpass, glob, hashlib, json, os, shutil, subprocess, sys, tempfile, time
 
 class TrackError(Exception): pass
 def _csv(vals) -> list[str]: return [p.strip() for v in (vals or []) for p in v.split(",") if p.strip()]
@@ -41,22 +41,35 @@ def _patch_ids(ctx: Ctx, spec: str) -> dict[str, str]:
     raw = ctx.git("log", "-p", spec, check=False).stdout
     return {p[1]: p[0] for l in (ctx.git("patch-id", "--stable", inp=raw, check=False).stdout.splitlines() if raw else []) if len(p := l.split()) >= 2}
 
+def comment_id(c: dict) -> str:
+    """Stable id for a comment without one (legacy): sha256 of path|side|line|end_line|at|body, first 12 hex (same as Lua)."""
+    if c.get("id"): return c["id"]
+    key = "|".join(str(c.get(k) if c.get(k) is not None else "") for k in ("path", "side", "line", "end_line", "at", "body"))
+    return hashlib.sha256(key.encode()).hexdigest()[:12]
+
 def parse_note(raw: str) -> dict:
-    """Append-only JSONL note: {"t":"review",...} (latest wins) and {"t":"comment","path","side","line","end_line","body"} events.
-    A legacy single-object note {"status","comment",...} reads as one review (+ one file-less comment)."""
+    """Append-only JSONL note: {"t":"review",...} (latest wins), {"t":"comment","id","path","side","line","end_line","body"}
+    and {"t":"delete","id"} tombstones (the comment with that id is hidden). A legacy single-object note
+    {"status","comment",...} reads as one review (+ one file-less comment)."""
     ev = []
     for ln in (raw or "").splitlines():
         try: o = json.loads(ln.strip())
         except json.JSONDecodeError: continue
         if not isinstance(o, dict): continue
-        if o.get("t") in ("review", "comment"): ev.append(o)
+        if o.get("t") in ("review", "comment", "delete"): ev.append(o)
         elif o.get("status"):
             at = int(o.get("updated_at") or 0)
             ev.append({"t": "review", "status": o["status"], "at": at, "subcommit_id": o.get("subcommit_id"), "patch_id": o.get("patch_id")})
             if o.get("comment"): ev.append({"t": "comment", "body": o["comment"], "at": at})
     ev = [e for _, e in sorted(enumerate(ev), key=lambda p: (int(p[1].get("at") or 0), p[0]))]
     review = next((e for e in reversed(ev) if e["t"] == "review"), None)
-    return {"review": review, "comments": [e for e in ev if e["t"] == "comment"], "subcommit_id": (review or {}).get("subcommit_id")}
+    dead = {e["id"] for e in ev if e["t"] == "delete" and e.get("id")}
+    comments = []
+    for e in ev:
+        if e["t"] == "comment":
+            e["id"] = comment_id(e)
+            if e["id"] not in dead: comments.append(e)
+    return {"review": review, "comments": comments, "subcommit_id": (review or {}).get("subcommit_id")}
 
 def comment_loc(c: dict) -> str:
     if not c.get("path"): return ""
@@ -283,11 +296,26 @@ def main() -> int:
     sp = sub.add_parser("approve", parents=common); sp.add_argument("target", nargs="?"); sp.add_argument("--prefix", action="store_true")
     sp = sub.add_parser("reject", parents=common); sp.add_argument("target"); sp.add_argument("-m", "--reason", required=True)
     sp = sub.add_parser("sync", parents=common); sp.add_argument("target", nargs="?", default="approved")
+    sp = sub.add_parser("comment", parents=common, help="append a comment to a subcommit, or --delete <id> to tombstone one")
+    sp.add_argument("target"); sp.add_argument("-m", "--body", default=""); sp.add_argument("--path"); sp.add_argument("--side", choices=["new", "old"], default="new")
+    sp.add_argument("--line", type=int); sp.add_argument("--end-line", type=int); sp.add_argument("--delete", metavar="ID")
     args = root.parse_args()
     try:
         ctx = Ctx(args.repo, args.session, args.ref_prefix, args.notes_prefix)
         if args.cmd == "init-agent": res = cmd_init_agent(ctx, args)
         elif args.cmd == "subcommit": res = cmd_subcommit(ctx, args)
+        elif args.cmd == "comment":
+            it = _pick(collect_items(ctx)["items"], args.target, pending=False)
+            if args.delete:
+                if not any(c.get("id") == args.delete for c in it.get("comments", [])): raise TrackError(f"no comment {args.delete} on {it['short_sha']}")
+                ev = {"t": "delete", "id": args.delete, "at": int(time.time())}
+            else:
+                if not args.body: raise TrackError("comment: -m <body> or --delete <id> required")
+                ev = {"t": "comment", "id": f"{int(time.time()):x}{os.urandom(2).hex()}", "body": args.body, "at": int(time.time()), "subcommit_id": it["subcommit_id"]}
+                if args.path: ev.update({"path": args.path, "side": args.side, "line": args.line, **({"end_line": args.end_line} if args.end_line else {})})
+            ctx.git("notes", f"--ref={ctx.notes_ref}", "append", "--no-separator", "-m", json.dumps(ev, ensure_ascii=False), it["sha"])
+            if remote := ctx.state().get("remote"): ctx.git("push", remote, f"{ctx.notes_ref}:{ctx.notes_ref}", check=False)
+            res = {"ok": True, "sha": it["sha"], "event": ev}
         elif args.cmd in ("inbox", "status"):
             res = _rpc(s, "status", {"session": ctx.session}) if args.cmd == "status" and (s := _find_socket(args, ctx.repo, True)) else collect_items(ctx)
         elif sock := _find_socket(args, ctx.repo):
@@ -306,7 +334,7 @@ def main() -> int:
         print(f"session={res['session']} total={c.get('total',0)} approved={c.get('approved',0)} rejected={c.get('rejected',0)} stale={c.get('stale',0)} pending={c.get('pending',0)}")
         for i in res["items"]:
             print(f"  {'●' if i['synced'] else '○'} [{i['index']}] {i['short_sha']} ({i['review_status']}) {i['subject']}  Touch: {', '.join(i['touch_order'])}")
-            for c in i.get("comments", []): print(f"        comment {comment_loc(c) or '(subcommit)'}: {c.get('body', '')}")
+            for c in i.get("comments", []): print(f"        comment [{c.get('id', '')}] {comment_loc(c) or '(subcommit)'}: {c.get('body', '')}")
     elif isinstance(res, dict) and "diff" in res: print(res["diff"])
     else: print(json.dumps(res, ensure_ascii=False))
     return 0

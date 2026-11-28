@@ -92,15 +92,23 @@ function M.patch_ids(root, shas)
 end
 --- Review notes are append-only JSONL, one event per line (git notes append; union-merged on fetch):
 ---   {"t":"review","status":"approved|rejected|pending","at":<epoch>,"subcommit_id":..,"patch_id":..}   latest wins
----   {"t":"comment","path":"a/b.lua","side":"new|old","line":12,"end_line":14,"body":"..","at":<epoch>}
+---   {"t":"comment","id":..,"path":"a/b.lua","side":"new|old","line":12,"end_line":14,"body":"..","at":<epoch>}
+---   {"t":"delete","id":<comment id>,"at":<epoch>}   tombstone: the comment with that id is hidden (nothing is rewritten)
 --- Comments are independent of the review status; a subcommit may carry any number of them.
 --- A legacy single-object note {"status","comment",...} still reads as one review (+ one file-less comment).
+--- Comment ids: new comments get a random id; comments without one (legacy) get a stable hash of their fields,
+--- computed identically by the Python CLI (sha256 of "path|side|line|end_line|at|body", first 12 hex).
+function M.comment_id(c)
+  if type(c.id) == "string" and c.id ~= "" then return c.id end
+  local key = table.concat({ tostring(c.path or ""), tostring(c.side or ""), tostring(c.line or ""), tostring(c.end_line or ""), tostring(c.at or ""), tostring(c.body or "") }, "|")
+  return vim.fn.sha256(key):sub(1, 12)
+end
 function M.parse_note(raw)
   local ev = {}
   for line in (raw or ""):gmatch("[^\n]+") do
     local ok, o = pcall(vim.json.decode, vim.trim(line))
     if ok and type(o) == "table" then
-      if o.t == "review" or o.t == "comment" then ev[#ev + 1] = o
+      if o.t == "review" or o.t == "comment" or o.t == "delete" then ev[#ev + 1] = o
       elseif o.status then
         local at = tonumber(o.updated_at) or 0
         ev[#ev + 1] = { t = "review", status = o.status, at = at, subcommit_id = o.subcommit_id, patch_id = o.patch_id }
@@ -110,8 +118,12 @@ function M.parse_note(raw)
   end
   for i, e in ipairs(ev) do e._i = i end
   table.sort(ev, function(a, b) local x, y = tonumber(a.at) or 0, tonumber(b.at) or 0; if x ~= y then return x < y end; return a._i < b._i end)
-  local review, comments = nil, {}
-  for _, e in ipairs(ev) do e._i = nil; if e.t == "review" then review = e else comments[#comments + 1] = e end end
+  local review, comments, dead = nil, {}, {}
+  for _, e in ipairs(ev) do e._i = nil; if e.t == "delete" and e.id then dead[e.id] = true end end
+  for _, e in ipairs(ev) do
+    if e.t == "review" then review = e
+    elseif e.t == "comment" then e.id = M.comment_id(e); if not dead[e.id] then comments[#comments + 1] = e end end
+  end
   return { review = review, comments = comments, subcommit_id = review and review.subcommit_id or nil }
 end
 --- Append one event line to sha's note (creates the note if absent). Never rewrites earlier lines.
