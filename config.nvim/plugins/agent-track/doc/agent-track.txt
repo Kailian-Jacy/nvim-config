@@ -148,13 +148,17 @@ defaults are single letters; the `<leader>t*` keys remain as aliases:
                       window: subcommit-level), also `<leader>tq`
   `b` / `c`           Toggle the file tree / the subcommit pane
   `gf`                Open the real file in the previous tab, same line (LSP)
+  `M`                 Float with the comments on the cursor line
+  `<leader>mm`        Picker of every comment of the session (global key too)
+  `<leader>mM`        Picker of this subcommit's comments (global key too)
   `<leader>tc`        Prompt comment, approve & open next (`approve_comment`)
   `<leader>tA`        Prefix-approve `1..current` (`approve_prefix`)
   `<leader>ts`        Sync `approved`, else `1..current` (`sync`)
   `<leader>tp`        Open `Snacks.picker` review panel (`panel`)
 Options: `next_subcommit`, `prev_subcommit`, `next_file`, `prev_file`,
 `next_touch_file`, `prev_touch_file`, `approve`, `reject`, `comment`, `toggle_explorer`,
-`toggle_pane`, `open_source`. The diff buffers are git revisions (`nofile` /
+`toggle_pane`, `open_source`, `show_comments`, `comments`, `comments_here`.
+The diff buffers are git revisions (`nofile` /
 `codediff://`), so no LSP attaches there; `gf` jumps to the working-tree file
 where it does. They shadow `b` (word back), `c`, `J`, `K` and codediff's
 explorer `R`/`K` inside the `[track]` tab only.
@@ -179,9 +183,15 @@ selected lines. Inline (and the right side of side-by-side) is the subcommit's
 appended to the note as one JSON line, so a subcommit can carry any number,
 independent of approve/reject. Comments show as end-of-line virtual text
 (`AgentTrackComment`), as a `💬n` count in the pane and in the `p` float.
-Notes are append-only JSONL: >
+Reviewing comments: `M` floats the comments on the cursor line (in the tree
+or pane: the subcommit-level ones); `<leader>mm` / `<leader>mM` open a
+`Snacks.picker` of every comment of the session / of the open subcommit:
+`<CR>` opens its subcommit at the file and line, `dd` (`<c-d>`) deletes it.
+Deleting appends a tombstone; the agent's `inbox` hides it. Comment paths are
+repo-relative. Notes are append-only JSONL: >
   {"t":"review","status":"approved","at":...,"subcommit_id":...}
-  {"t":"comment","path":"a.lua","side":"new","line":3,"end_line":5,"body":...}
+  {"t":"comment","id":..,"path":"a.lua","side":"new","line":3,"body":...}
+  {"t":"delete","id":..,"at":...}
 <On fetch both sides' lines are merged (`git notes merge -s cat_sort_uniq`) and
 notes are pushed without force. Legacy one-object notes still read.
 
@@ -297,7 +307,8 @@ Internal Lifecycle Autocmds~
         approve_prefix = "<leader>tA", reject = { "R", "<leader>tx" },
         comment = { "m", "<leader>tq" }, sync = "<leader>ts",
         panel = "<leader>tp", toggle_explorer = "b", toggle_pane = "c",
-        open_source = "gf",
+        open_source = "gf", show_comments = "M",
+        comments = "<leader>mm", comments_here = "<leader>mM",
       },
     },
     statusline = { enabled = true, format = nil },

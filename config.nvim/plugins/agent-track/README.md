@@ -115,6 +115,9 @@ require("agent-track").setup({
       toggle_explorer = "b",                    -- file tree
       toggle_pane = "c",                        -- subcommit pane
       open_source = "gf",                       -- real file in the previous tab (LSP works there)
+      show_comments = "M",                      -- float: comments on the cursor line
+      comments = "<leader>mm",                  -- picker: all comments (dd deletes)
+      comments_here = "<leader>mM",             -- picker: this subcommit's comments
     },
   },
   statusline = { enabled = true, format = nil },
@@ -162,6 +165,8 @@ require("agent-track").setup({
 | | `m` | Comment on the cursor line, or (visual) the selected lines; outside a diff window a subcommit-level comment; appended, does not change the review status |
 | | `b` / `c` | Toggle the file tree / the subcommit pane |
 | | `gf` | Open the real working-tree file in the previous tab at the same line (also from the tree / pane). The diff buffers are revisions, so LSP attaches only there |
+| | `M` | Float with the comments on the cursor line (tree / pane: the subcommit-level ones) |
+| **Comments** | `<leader>mm` / `<leader>mM` | `Snacks.picker` of every comment of the session / of the open subcommit (global keys): `<CR>` opens it at the file and line, `dd` deletes it (a tombstone; the agent's inbox hides it) |
 | | `<leader>ts` / `<leader>tp` | Sync / Open review panel |
 | **Subcommit pane** | `<CR>` / `o` | Open the subcommit under the cursor |
 | | `A`/`a` / `C` / `R`/`x` / `m` | Approve / Approve with a comment / Reject / Comment on the row under the cursor |

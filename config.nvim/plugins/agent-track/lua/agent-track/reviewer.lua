@@ -9,7 +9,8 @@ local DEF_HL = { AgentTrackComment = "DiagnosticVirtualTextInfo", AgentTrackAppr
 local DEF_KEYS = { next_subcommit = { "<D-j>", "<leader>tj", "]c" }, prev_subcommit = { "<D-k>", "<leader>tk", "[c" },
   next_file = "J", prev_file = "K", next_touch_file = "]f", prev_touch_file = "[f",
   approve = { "A", "<leader>ta" }, approve_comment = "<leader>tc", approve_prefix = "<leader>tA", reject = { "R", "<leader>tx" },
-  sync = "<leader>ts", panel = "<leader>tp", comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c", open_source = "gf" }
+  sync = "<leader>ts", panel = "<leader>tp", comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c", open_source = "gf",
+  show_comments = "M", comments = "<leader>mm", comments_here = "<leader>mM" }
 local S = { session = nil, root = nil, tab = nil, sha = nil, index = 0, touch_idx = 1, co = nil, ro = {} } -- co: { root, sha, orig = { sha, branch } }
 local function track() return require("agent-track") end
 local function pane() return require("agent-track.pane") end
@@ -162,6 +163,9 @@ local function install_buf_keymaps(buf)
     end,
     toggle_pane = function() pane().toggle(vim.api.nvim_get_current_tabpage()) end,
     open_source = function() M.open_source() end,
+    show_comments = function() M.show_comments() end,
+    comments = function() M.comments({ session = S.session }) end,
+    comments_here = function() M.comments({ session = S.session, sha = vim.t.agent_track_sha }) end,
     sync = function()
       local app = vim.iter(fetch_list(S.session).items or {}):any(function(x) return x.review_status == "approved" end)
       run_op(app and "sync" or "sync_prefix", S.sha, S.session, refresh)
@@ -360,6 +364,102 @@ function M.open_source()
   local cb = codediff_gf(vim.api.nvim_win_get_buf(w))
   if not cb then return vim.notify("agent-track: codediff gf is not available here", vim.log.levels.WARN) end
   vim.api.nvim_set_current_win(w); cb()
+end
+local function comment_loc(c)
+  return c.path and (c.path .. ":" .. tostring(c.line) .. (c.end_line and ("-" .. c.end_line) or "") .. (c.side == "old" and " (old)" or "")) or "(subcommit)"
+end
+--- All comments of the session (opts.sha: only that subcommit's), newest subcommit first: { it = item, c = comment }.
+local function all_comments(session, sha)
+  local out = {}
+  for _, it in ipairs(fetch_list(session).items or {}) do
+    if not sha or it.sha == sha then for _, c in ipairs(it.comments or {}) do out[#out + 1] = { it = it, c = c } end end
+  end
+  table.sort(out, function(a, b)
+    if a.it.index ~= b.it.index then return a.it.index > b.it.index end
+    if (a.c.path or "") ~= (b.c.path or "") then return (a.c.path or "") < (b.c.path or "") end
+    return (tonumber(a.c.line) or 0) < (tonumber(b.c.line) or 0)
+  end)
+  return out
+end
+--- Open a comment's subcommit at its file and put the cursor on its line.
+local function goto_comment(x, session)
+  local files, cpath = ordered_files(x.it), x.c.path; local ti = 1
+  do local okl, lc = pcall(require, "codediff.ui.lifecycle"); local s0 = okl and S.tab and vim.api.nvim_tabpage_is_valid(S.tab) and lc.get_session(S.tab) or nil
+    cpath = require("agent-track.comments").norm(cpath, (s0 and s0.git_root) or S.root) end
+  for i, f in ipairs(files) do if f == cpath then ti = i end end
+  M.open(x.it.sha, { session = session, touch_idx = ti })
+  if not x.c.path or not tonumber(x.c.line) then return end
+  -- the tab opens asynchronously (CodeDiffOpen -> Touch-Order select -> render): wait until the explorer shows the
+  -- comment's file and the diff window has rendered it and stayed put for two polls, then focus + place the cursor
+  local tries, stable, last = 0, 0, nil
+  local function place()
+    tries = tries + 1
+    local tab = S.tab -- M.open replaces the [track] tab (reuse_tab), so resolve it on every poll
+    local okl, lc = pcall(require, "codediff.ui.lifecycle"); local s = okl and tab and vim.api.nvim_tabpage_is_valid(tab) and vim.t[tab].agent_track_sha == x.it.sha and lc.get_session(tab) or nil
+    local ex = s and lc.get_explorer(tab)
+    local w = s and ((x.c.side == "old" and s.layout ~= "inline") and s.original_win or s.modified_win)
+    local b = w and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) or nil
+    local ready = ex and ex.current_file_path == require("agent-track.comments").norm(x.c.path, s.git_root) and b and not vim.api.nvim_buf_get_name(b):match("CodeDiff %d+%.inline$") and vim.api.nvim_buf_line_count(b) >= x.c.line
+    stable = (ready and b == last) and stable + 1 or 0; last = b
+    if ready and stable >= 2 then vim.api.nvim_set_current_win(w); pcall(vim.api.nvim_win_set_cursor, w, { x.c.line, 0 }); vim.cmd("normal! zz")
+    elseif tries < 60 then vim.defer_fn(place, 50) end
+  end
+  vim.defer_fn(place, 50)
+end
+--- <leader>mm / <leader>mM: picker of every comment (or of one subcommit). <CR> jumps to it, dd deletes it.
+function M.comments(opts)
+  opts = opts or {}; ensure_setup()
+  local session = opts.session or S.session or require("agent-track.config").resolve_session()
+  local rows = all_comments(session, opts.sha)
+  if #rows == 0 then return vim.notify("agent-track: no comments" .. (opts.sha and " on this subcommit" or ""), vim.log.levels.INFO) end
+  local title = opts.sha and ("AgentTrack comments #" .. (rows[1].it.index or "?")) or ("AgentTrack comments [" .. session .. "]")
+  local function del(x, done)
+    local r = check(track().delete_comment(x.it.sha, x.c.id, { session = session })); if r.ok then vim.notify("agent-track: comment deleted", vim.log.levels.INFO) end
+    render_comments(S.tab); if done then done() end
+  end
+  if type(_G.Snacks) == "table" and _G.Snacks.picker then
+    local pick = type(_G.Snacks.picker.pick) == "function" and _G.Snacks.picker.pick or _G.Snacks.picker
+    pick({
+      title = title, focus = "list",
+      finder = function() return vim.tbl_map(function(x) return { text = string.format("#%d %s %s", x.it.index or 0, comment_loc(x.c), x.c.body or ""), _x = x } end, all_comments(session, opts.sha)) end,
+      format = function(item) local x = item._x; return {
+        { string.format("#%-3d", x.it.index or 0), "Number" }, { comment_loc(x.c) .. "  ", "Directory" }, { x.c.body or "" } } end,
+      preview = function(ctx)
+        local x = ctx.item and ctx.item._x; if not x then return end
+        local out = { string.format("Subcommit #%d %s  %s", x.it.index or 0, x.it.short_sha or "", x.it.subject or ""), comment_loc(x.c), "", x.c.body or "", "", "Keys: <CR> open at line  dd delete" }
+        ctx.preview:set_lines(out)
+      end,
+      confirm = function(p, item) p:close(); if item and item._x then goto_comment(item._x, session) end end,
+      actions = { delete_comment = function(p, item) if item and item._x then del(item._x, function() if p and not p.closed then p:find() end end) end end },
+      win = { list = { keys = { dd = { "delete_comment", mode = "n" } } }, input = { keys = { dd = { "delete_comment", mode = "n" }, ["<c-d>"] = { "delete_comment", mode = { "n", "i" } } } } },
+    })
+    return { ok = true, backend = "snacks", count = #rows }
+  end
+  if #vim.api.nvim_list_uis() > 0 or vim.ui.select ~= BUILTIN_SELECT then
+    vim.ui.select(rows, { prompt = title .. " (<CR> open)", format_item = function(x) return string.format("#%d %s %s", x.it.index or 0, comment_loc(x.c), x.c.body or "") end },
+      function(x) if x then goto_comment(x, session) end end)
+  end
+  return { ok = true, backend = "select", count = #rows }
+end
+--- M: float with the comments on the cursor line (or, outside a diff window, the subcommit-level ones).
+function M.show_comments()
+  local sha = vim.t.agent_track_sha; if not sha then return vim.notify("agent-track: open a subcommit first", vim.log.levels.WARN) end
+  local it = vim.iter(S.items or {}):find(function(x) return x.sha == sha end); if not it then return end
+  local loc = require("agent-track.comments").locate(vim.api.nvim_get_current_win(), { new = sha, old = it.parent })
+  local line, hits = vim.api.nvim_win_get_cursor(0)[1], {}
+  for _, c in ipairs(it.comments or {}) do
+    if loc and require("agent-track.comments").norm(c.path, S.root) == loc.path and (c.side or "new") == loc.side and tonumber(c.line) and line >= c.line and line <= (c.end_line or c.line) then hits[#hits + 1] = c
+    elseif not loc and not c.path then hits[#hits + 1] = c end
+  end
+  if #hits == 0 then return vim.notify("agent-track: no comment on this line (M in the tree/pane: subcommit-level comments)", vim.log.levels.INFO) end
+  local out = {}
+  for i, c in ipairs(hits) do
+    if i > 1 then out[#out + 1] = "" end
+    out[#out + 1] = "💬 " .. comment_loc(c) .. "  [" .. (c.id or "") .. "]"
+    vim.list_extend(out, vim.split(c.body or "", "\n", { plain = true }))
+  end
+  out[#out + 1] = ""; out[#out + 1] = "<leader>mM: all comments of this subcommit (dd deletes)"
+  vim.lsp.util.open_floating_preview(out, "markdown", { border = "rounded", max_width = 100, wrap = true, focus_id = "agent_track_comments" })
 end
 --- <leader>tq: comment on the cursor line (normal) or the selected lines (visual) of the open subcommit.
 function M.comment_here(visual)

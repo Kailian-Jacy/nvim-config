@@ -21,7 +21,8 @@ local DEFAULTS = {
     keymaps = { next_subcommit = { "<D-j>", "<leader>tj", "]c" }, prev_subcommit = { "<D-k>", "<leader>tk", "[c" },
       next_file = "J", prev_file = "K", next_touch_file = "]f", prev_touch_file = "[f", approve = { "A", "<leader>ta" }, approve_comment = "<leader>tc",
       approve_prefix = "<leader>tA", reject = { "R", "<leader>tx" }, sync = "<leader>ts", panel = "<leader>tp",
-      comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c", open_source = "gf" },
+      comment = { "m", "<leader>tq" }, toggle_explorer = "b", toggle_pane = "c", open_source = "gf",
+      show_comments = "M", comments = "<leader>mm", comments_here = "<leader>mM" },
   },
   statusline = { enabled = true, format = nil }, hooks = { on_updated = nil, on_synced = nil, on_reviewed = nil },
 }

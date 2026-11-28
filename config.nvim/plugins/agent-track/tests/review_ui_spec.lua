@@ -227,7 +227,7 @@ vim.ui.input = function(_, cb) cb("why this name?") end
 api.nvim_win_set_cursor(mw, { 1, 0 }); press(api.nvim_win_get_buf(mw), "<leader>tq")
 local nq = note(L, items[1].sha)
 eq(nq and #nq.comments, 1, "<leader>tq appends one comment"); eq(nq and nq.status, nil, "a comment does not set a review status")
-eq(nq and nq.comments[1].path, cpath, "comment anchors the file path"); eq(nq and nq.comments[1].line, 1, "comment anchors the cursor line")
+eq(nq and nq.comments[1].path, cpath, "comment anchors the file path"); eq(cpath, "src/core/math.lua", "the stored path is repo-relative even with the review checkout (absolute session path)"); eq(nq and nq.comments[1].line, 1, "comment anchors the cursor line")
 eq(nq and nq.comments[1].side, "new", "inline window comments the new side")
 check(wait(function() return #api.nvim_buf_get_extmarks(api.nvim_win_get_buf(mw), cmt.ns, 0, -1, {}) == 1 end), "comment shows as virtual text on its line")
 local xm = vim.fn.maparg("<leader>tq", "x", false, true); check(xm.buffer == 1 and xm.callback ~= nil, "<leader>tq is mapped in visual mode")
@@ -245,6 +245,29 @@ local ow = diff_win("original"); local oloc = ow and cmt.locate(ow)
 eq(oloc and oloc.side, "old", "side-by-side left window comments the old side")
 require("codediff.ui.view").toggle_layout(cur()); wait(function() return lc.get_session(cur()).layout == "inline" end)
 check(wait(function() local p = pane.get(); return p and api.nvim_buf_get_lines(p.buf, 1, 2, false)[1]:find("💬2", 1, true) end), "pane row shows the comment count")
+
+-- 3c. comment review: ids, M float on the line, pickers (<leader>mm all / <leader>mM this subcommit), dd deletes (tombstone)
+nq = note(L, items[1].sha); check(nq.comments[1].id and nq.comments[2].id and nq.comments[1].id ~= nq.comments[2].id, "comments carry unique ids")
+mw = diff_win("modified"); api.nvim_set_current_win(mw); api.nvim_win_set_cursor(mw, { 1, 0 }); press(api.nvim_win_get_buf(mw), "M")
+local fl = vim.tbl_filter(function(w) return api.nvim_win_get_config(w).relative ~= "" end, api.nvim_tabpage_list_wins(0))
+check(#fl == 1 and table.concat(api.nvim_buf_get_lines(api.nvim_win_get_buf(fl[1]), 0, -1, false), "\n"):find("why this name?", 1, true) ~= nil, "M floats the comments on the cursor line")
+for _, w in ipairs(fl) do api.nvim_win_close(w, true) end
+local real_snacks2, copts = rawget(_G, "Snacks"), nil
+_G.Snacks = { picker = { pick = function(o) copts = o; return { closed = true } end } }
+press(api.nvim_win_get_buf(mw), "<leader>mM"); _G.Snacks = real_snacks2
+local crows = copts and copts.finder() or {}
+eq(#crows, 2, "<leader>mM lists this subcommit's comments"); check(crows[1].text:find("why this name?", 1, true) and crows[1].text:find("#1 " .. cpath .. ":1", 1, true), "comment rows: #index path:line body")
+local victim = crows[2]._x; copts.actions.delete_comment({ closed = true }, crows[2])
+nq = note(L, items[1].sha)
+eq(#nq.comments, 1, "dd deletes the comment (hidden)"); check(nq.raw:find(victim.c.body, 1, true) ~= nil and nq.raw:find('"t":"delete"', 1, true) ~= nil, "deletion is a tombstone; the original line stays")
+check(wait(function() return #api.nvim_buf_get_extmarks(api.nvim_win_get_buf(diff_win("modified")), cmt.ns, 0, -1, {}) == 1 end), "virtual text of the deleted comment is gone")
+local inbox_d = vim.json.decode(sh({ "python3", AT, "--no-nvim", "-C", L, "list", "--session", "demo", "--json" }))
+eq(#inbox_d.items[1].comments, 1, "the CLI hides the tombstoned comment too")
+_G.Snacks = { picker = { pick = function(o) copts = o; return { closed = true } end } }; rv.comments({ session = "demo" }); _G.Snacks = real_snacks2
+check(#copts.finder() == 1, "<leader>mm lists every comment of the session (1 left)")
+rv.open(items[2].sha, { session = "demo" }); check(opened(items[2].sha), "move to #2")
+copts.confirm({ close = function() end }, copts.finder()[1])
+check(wait(function() local sx = lc.get_session(cur()); return vim.t.agent_track_sha == items[1].sha and explorer() and explorer().current_file_path == cpath and sx and api.nvim_get_current_win() == sx.modified_win and api.nvim_win_get_cursor(0)[1] == 1 end), "<CR> on a comment opens its subcommit, focuses the diff at the file and line")
 
 -- 4. <leader>tc: comment + approve, note reaches R, then advance to next pending
 vim.ui.input = function(_, cb) cb("LGTM; rename backoff later") end
