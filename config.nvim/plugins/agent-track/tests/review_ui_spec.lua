@@ -394,5 +394,22 @@ mb = api.nvim_win_get_buf(lc.get_session(cur()).modified_win)
 check(vim.bo[mb].buftype ~= "" or api.nvim_buf_get_name(mb) == "", "dirty tree: revision-vs-revision diff (virtual new side)")
 rv.close(); sh({ "git", "checkout", "-q", "--", "src/core/math.lua" }, L)
 
+
+-- notes push never blocks the editor: a remote that takes 2s per transport must not hold review()/comment()
+local slow = tmp .. "/slow-git.sh"
+do local f = assert(io.open(slow, "w")); f:write("#!/bin/sh\ncase \" $*\" in *push*|*fetch*|*ls-remote*) sleep 2;; esac\nexec " .. vim.fn.exepath("git") .. " \"$@\"\n"); f:close(); vim.fn.setfperm(slow, "rwxr-xr-x") end
+local cfgm = require("agent-track.config"); local real_git_cmd = cfgm.get().git_cmd; cfgm.get().git_cmd = { slow } -- every git call goes through the wrapper; only push/fetch/ls-remote sleep
+local t0 = vim.uv.hrtime(); local rr = at.review(navs[1].sha, "approved", { session = "demo" }); local ms = (vim.uv.hrtime() - t0) / 1e6
+check(rr.ok and rr.push_async and ms < 1000, string.format("review() returns at once while the push runs in the background (%.0f ms)", ms))
+t0 = vim.uv.hrtime(); local rc = at.comment(navs[1].sha, "slow remote comment", nil, { session = "demo" }); ms = (vim.uv.hrtime() - t0) / 1e6
+check(rc.ok and ms < 1000, string.format("comment() returns at once too (%.0f ms)", ms))
+check(wait(function() local n = note(R, navs[1].sha); return n and n.status == "approved" and vim.iter(n.comments):any(function(c) return c.body == "slow remote comment" end) end, 15000), "both still reach R once the slow pushes finish")
+-- the rejected-push path (R gained a line meanwhile -> fetch, union, re-push) must be async as well
+sh({ "git", "notes", "--ref=subcommits/demo", "append", "-m", '{"t":"comment","body":"agent reply","at":1}', navs[1].sha }, R)
+t0 = vim.uv.hrtime(); local rj = at.review(navs[1].sha, "rejected", { session = "demo" }); ms = (vim.uv.hrtime() - t0) / 1e6
+check(rj.ok and ms < 1000, string.format("a rejected push (remote moved) retries in the background, review() still returns at once (%.0f ms)", ms))
+check(wait(function() local n = note(R, navs[1].sha); return n and n.status == "rejected" and vim.iter(n.comments):any(function(c) return c.body == "agent reply" end) end, 20000), "after fetch+union+re-push R has the new status and keeps the agent's line")
+cfgm.get().git_cmd = real_git_cmd
+
 io.write(string.format("review_ui_spec: %d passed, %d failed\n", passed, failed))
 vim.fn.delete(tmp, "rf"); os.exit(failed > 0 and 1 or 0)

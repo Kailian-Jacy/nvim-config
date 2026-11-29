@@ -70,17 +70,23 @@ local function queue_push(root, remote, refs, on_done)
     push_queued[key] = q; return true
   end
   push_inflight[key] = true
-  local started = git.push_refs_async(root, remote, refs, function(ok, perr)
-    if not ok then -- notes rejected as non-fast-forward: merge the remote's lines and push once more (inline, single retry)
-      local np = (config.get().notes_prefix or "subcommits"):gsub("^refs/notes/", ""):gsub("/+$", "")
-      local f = git.run(root, { "fetch", remote, "+refs/notes/" .. np .. "/*:" .. git.REMOTE_NOTES .. np .. "/*" }, { reflog = true })
-      if f.ok then git.merge_remote_notes(root, np); ok, perr = git.push_refs(root, remote, refs) end
-    end
+  local function finish(ok, perr)
     push_inflight[key] = nil
     if not ok and perr and perr ~= "" then vim.notify("agent-track: note push failed: " .. perr, vim.log.levels.WARN) end
     if on_done then on_done(ok, perr) end
     local q = push_queued[key]
     if q then push_queued[key] = nil; queue_push(root, remote, q.refs, function(qok, qerr) for _, cb in ipairs(q.cbs) do cb(qok, qerr) end end) end
+  end
+  -- Everything here is async: over ssh a push/fetch can take seconds and must never block the editor.
+  local started = git.push_refs_async(root, remote, refs, function(ok, perr)
+    if ok then return finish(true) end
+    -- notes rejected as non-fast-forward: fetch the remote's lines, union them, push once more (single retry)
+    local np = (config.get().notes_prefix or "subcommits"):gsub("^refs/notes/", ""):gsub("/+$", "")
+    git.run_async(root, { "fetch", remote, "+refs/notes/" .. np .. "/*:" .. git.REMOTE_NOTES .. np .. "/*" }, { reflog = true }, function(f)
+      if not f.ok then return finish(false, perr) end
+      git.merge_remote_notes(root, np) -- local only
+      git.push_refs_async(root, remote, refs, function(ok2, perr2) finish(ok2, perr2 or perr) end)
+    end)
   end)
   if not started then push_inflight[key] = nil; return false end
   return true
@@ -193,7 +199,7 @@ function M.connect(session, opts)
     if opts.watch ~= false then
       watch.attach(session, remote, function() M.fetch(session, { async = true, silent = true, only_session = true, cwd = info.root }) end, info.root)
     end
-    if opts.fetch ~= false then M.fetch(session, { silent = true, only_session = true, cwd = info.root, remote = remote }) end
+    if opts.fetch ~= false then M.fetch(session, { silent = true, only_session = true, cwd = info.root, remote = remote, async = opts.async ~= false }) end
   end
   local lres = M.list(session, { cwd = info.root }) -- active now: refreshes the statusline
   return { ok = true, session = session, remote = remote, counts = lres.counts, watcher = watch.status(session) }
@@ -432,9 +438,9 @@ function M.review(sha_or_idx, status, opts)
   if opts.prefix and status == "approved" then git.update_ref(info.root, approved_ref, it.sha, "approve prefix"); if (opts.comment or "") ~= "" then append({ t = "comment", body = opts.comment, subcommit_id = it.subcommit_id or "" }) end
   else local nr = write_review(); if not nr.ok then return { ok = false, error = vim.trim(nr.stderr) } end end
   local pushed, push_async = false, false
-  if opts.push ~= false then
-    if opts.async_push then push_async = queue_push(info.root, lres.remote, { notes_ref, approved_ref }, opts.on_pushed)
-    else pushed = git.push_refs(info.root, lres.remote, { notes_ref, approved_ref }) end
+  if opts.push ~= false then -- async by default (ssh must not block the editor); async_push = false forces a blocking push
+    if opts.async_push == false then pushed = git.push_refs(info.root, lres.remote, { notes_ref, approved_ref })
+    else push_async = queue_push(info.root, lres.remote, { notes_ref, approved_ref }, opts.on_pushed) end
   end
   M.list(s, { cwd = info.root }); emit("AgentTrackReviewed", "on_reviewed", { session = s, sha = it.sha, status = status, prefix = opts.prefix == true })
   if config.get().auto_sync_approved and status == "approved" then M.apply("approved", { session = s, cwd = info.root }) end
