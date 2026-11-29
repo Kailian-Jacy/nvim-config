@@ -14,7 +14,7 @@ local DEFAULTS = {
   watch = { enabled = true, mode = "auto", poll_ms = 5000, ssh_poll_ms = 0, debounce_ms = 150, reconnect_ms = 3000, max_retries = 3, remote_tail_cmd = nil },
   auto_save_before_sync = true, auto_sync_approved = false, notify_on_arrival = true,
   reviewer = {
-    tab_prefix = "[track]", reuse_tab = true, open_on_attach = true, -- :AgentTrack attach opens the first pending subcommit
+    tab_prefix = "[review] ", reuse_tab = true, -- tab name: <tab_prefix><session> open_on_attach = true, -- :AgentTrack attach opens the first pending subcommit
     checkout = "auto", -- opening a subcommit checks the working tree out at it (detached) so the diff's new side is the real file (LSP);
                        -- "auto": only when the tracked tree is clean, "always": warn when it is not, "never": revision-vs-revision only
     pane = { enabled = true, position = "bottom", max_height = 5 }, -- subcommit list: full-width bottom ("explorer": under the file tree)

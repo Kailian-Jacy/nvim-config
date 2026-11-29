@@ -485,7 +485,7 @@ local CMD = {
     if not f[2] then return vim.notify("Usage: :AgentTrack attach <remote> [session]", vim.log.levels.ERROR) end
     local r = M.attach(f[2], { session = f[3] })
     -- :AgentTrack attach (interactive only; the Lua/RPC attach stays headless) jumps straight into the first
-    -- pending/stale subcommit's [track] diff. reviewer.open_on_attach = false turns this off.
+    -- pending/stale subcommit's [review] diff. reviewer.open_on_attach = false turns this off.
     local c = r and r.ok and r.counts or nil
     if c and (c.pending or 0) + (c.stale or 0) > 0 and (config.get().reviewer or {}).open_on_attach ~= false then
       require("agent-track.reviewer").open(nil, { session = r.session })

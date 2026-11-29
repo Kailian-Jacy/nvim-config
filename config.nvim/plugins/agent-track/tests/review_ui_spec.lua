@@ -1,4 +1,4 @@
--- Headless UI spec for the [track] CodeDiff review tab: subcommit pane, tree explorer,
+-- Headless UI spec for the [review] CodeDiff review tab: subcommit pane, tree explorer,
 -- Touch-Order stepping, next/prev + comment-approve keys, picker <c-q> quickfix. Needs git >= 2.38, python3, codediff.nvim.
 --   nvim --headless -u NONE -i NONE -n -l config.nvim/plugins/agent-track/tests/review_ui_spec.lua
 -- Env: AGENT_TRACK_CODEDIFF=<codediff.nvim checkout> (default: lazy.nvim install dir).
@@ -75,7 +75,7 @@ local ar = { ok = at.list("demo").ok }
 check(ar.ok, "attach local agent repo")
 local items = at.list("demo").items
 eq(#items, 3, "three subcommits fetched into L")
-check(opened(items[1].sha), ":AgentTrack attach opens the first pending subcommit's [track] diff")
+check(opened(items[1].sha), ":AgentTrack attach opens the first pending subcommit's [review] diff")
 rv.close(); api.nvim_set_current_win(api.nvim_list_wins()[1])
 
 -- 0. review picker <c-q> (its qflist action) -> quickfix list whose <CR> / :cnext open subcommit diffs.
@@ -93,7 +93,7 @@ local q = vim.fn.getqflist({ title = 0, items = 0, qfbufnr = 0 })
 eq(q.title, "AgentTrack [demo]", "<c-q> in the review picker builds the agent-track quickfix list"); eq(#q.items, 3, "one quickfix entry per subcommit")
 eq(api.nvim_buf_get_lines(q.qfbufnr, 1, 2, false)[1]:sub(1, 11), items[2].short_sha .. "|2| ", "quickfix rows read <sha>|<index>| ...")
 api.nvim_win_set_cursor(0, { 2, 0 }); api.nvim_feedkeys(vim.keycode("<CR>"), "x", false)
-check(opened(items[2].sha), "<CR> on a quickfix entry opens that subcommit's [track] diff")
+check(opened(items[2].sha), "<CR> on a quickfix entry opens that subcommit's [review] diff")
 eq(api.nvim_win_get_buf(home_win), home_buf, "the quickfix jump window keeps its own buffer")
 vim.cmd("cnext"); check(opened(items[3].sha), ":cnext (<leader>qj) steps to the next subcommit's diff")
 local ph = vim.fn.bufnr("agenttrack://demo/" .. items[2].sha) -- default g:agent_track_qf_prefix
@@ -170,7 +170,8 @@ check(vim.iter({ "⚡", "○", "●" }):all(function(g) return not table.concat(
 local cur_rows = vim.tbl_map(function(m) return m[2] end, vim.tbl_filter(function(m) return m[4].line_hl_group ~= nil end,
   api.nvim_buf_get_extmarks(P.buf, -1, 0, -1, { details = true })))
 eq(vim.inspect(cur_rows), vim.inspect({ 1 }), "only the open subcommit row is highlighted")
-eq(#vim.tbl_filter(function(t) return vim.t[t].agent_track_tab end, api.nvim_list_tabpages()), 1, "single reused [track] tab")
+eq(#vim.tbl_filter(function(t) return vim.t[t].agent_track_tab end, api.nvim_list_tabpages()), 1, "single reused [review] tab")
+eq(vim.t[cur()].tabname, "[review] demo", "the review tab is named [review] <session>, not by sha")
 
 -- 2. keys exist on explorer + pane buffers; <leader>tj / <leader>tk step subcommits
 for _, b in ipairs({ ex.bufnr, P.buf }) do for _, lhs in ipairs({ "<leader>tj", "<leader>tk", "]c", "[c", "<leader>tc", "<leader>ta" }) do
@@ -192,7 +193,7 @@ press(api.nvim_win_get_buf(lc.get_session(tab_b).modified_win), "b"); check(wait
 press(api.nvim_win_get_buf(lc.get_session(tab_b).modified_win), "c"); check(wait(function() return pane.get(tab_b).win == nil end), "c hides the subcommit pane")
 press(api.nvim_win_get_buf(lc.get_session(tab_b).modified_win), "c"); check(wait(function() return pane.get(tab_b).win ~= nil end), "c shows it again")
 press(ex.bufnr, "<leader>tj"); check(opened(items[2].sha), "<leader>tj opens subcommit #2")
-eq(#vim.tbl_filter(function(t) return vim.t[t].agent_track_tab end, api.nvim_list_tabpages()), 1, "still one [track] tab after jumping")
+eq(#vim.tbl_filter(function(t) return vim.t[t].agent_track_tab end, api.nvim_list_tabpages()), 1, "still one [review] tab after jumping")
 
 -- 3. Touch-Order: #2 starts at tests/basic_spec.lua (not the alphabetical first), ]f stays in the same tab
 check(wait(function() return explorer().current_file_path == "tests/basic_spec.lua" end), "explorer starts at Touch-Order #1")
@@ -214,7 +215,7 @@ press(explorer().bufnr, "<leader>tk"); check(opened(items[1].sha), "<leader>tk g
 rv.open(items[2].sha, { session = "demo", file_only = true, touch_idx = 2 })
 check(opened(items[2].sha) and wait(function() return explorer().current_file_path == "src/ui/view.lua" end), "file-only open of another subcommit lands on its Touch-Order file")
 check(api.nvim_buf_get_name(0) ~= "", "the review tab never leaves you on a [No Name] buffer")
-eq(#vim.tbl_filter(function(t) return vim.t[t].agent_track_tab end, api.nvim_list_tabpages()), 1, "file-only reopen still keeps one [track] tab")
+eq(#vim.tbl_filter(function(t) return vim.t[t].agent_track_tab end, api.nvim_list_tabpages()), 1, "file-only reopen still keeps one [review] tab")
 rv.open(items[1].sha, { session = "demo" }); check(opened(items[1].sha), "back on #1")
 
 -- 3b. <leader>tq line comments: select-and-comment, append-only, any number, independent of approve/reject

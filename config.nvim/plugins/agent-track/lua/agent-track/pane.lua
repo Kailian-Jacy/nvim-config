@@ -1,4 +1,4 @@
--- Subcommit pane: a list of every subcommit in the [track] tab, as a full-width bottom split (like
+-- Subcommit pane: a list of every subcommit in the [review] tab, as a full-width bottom split (like
 -- botright copen) or, with position = "explorer", under the CodeDiff file tree. Add-on only: finds the
 -- explorer by buffer filetype, follows WinNew/WinClosed, borrows codediff's highlights, never patches it.
 local M = {}

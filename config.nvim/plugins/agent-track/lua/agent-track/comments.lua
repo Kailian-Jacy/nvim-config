@@ -1,4 +1,4 @@
--- Line comments in the [track] CodeDiff tab: select lines (visual) or stay on a line, `<leader>tq`, type the
+-- Line comments in the [review] CodeDiff tab: select lines (visual) or stay on a line, `<leader>tq`, type the
 -- comment. Each comment is appended to the subcommit's note as {"t":"comment","path","side","line","end_line"}
 -- and shown as end-of-line virtual text. Comments are independent of approve/reject; any number per subcommit.
 -- Subcommits are immutable (agents only append), so the stored line numbers stay valid.

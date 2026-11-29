@@ -14,7 +14,7 @@ flowchart LR
   end
   subgraph L["Human Host L (Neovim + codediff.nvim)"]
     WATCH["watch.lua (fs_event / ssh for-each-ref)"] -->|"git fetch +refs/subcommits/*/{base,agent}"| REF_L["Local Shadow Refs"]
-    REF_L --> REV["reviewer.lua (Snacks.picker + [track] CodeDiff)"]
+    REF_L --> REV["reviewer.lua (Snacks.picker + [review] CodeDiff)"]
     REV -->|"git push notes / approved"| REF_N_R
     REF_L -->|"sync.lua (fail-fast merge-tree + checkout-index)"| WT_L["Human Buffers (.git/index untouched)"]
   end
@@ -93,7 +93,7 @@ require("agent-track").setup({
   auto_sync_approved = false,
   notify_on_arrival = true,
   reviewer = {
-    tab_prefix = "[track]",
+    tab_prefix = "[review] ",                    -- tab name: "[review] <session>"
     reuse_tab = true,
     open_on_attach = true,                       -- :AgentTrack attach opens the first pending subcommit
     checkout = "auto",                           -- check the working tree out at the open subcommit (real file = LSP); "always" | "never"
@@ -133,14 +133,14 @@ require("agent-track").setup({
 
 | Command | Global Key | Action |
 | :--- | :--- | :--- |
-| `:AgentTrack attach <remote> [session]` | — | Attach local path or SSH URL (`user@host:/repo`), wildcard-fetch sessions, start watcher, then open the first pending subcommit's `[track]` diff (`reviewer.open_on_attach`) |
+| `:AgentTrack attach <remote> [session]` | — | Attach local path or SSH URL (`user@host:/repo`), wildcard-fetch sessions, start watcher, then open the first pending subcommit's `[review]` diff (`reviewer.open_on_attach`) |
 | `:AgentTrack session [name]` | — | List discovered sessions (`*` = active) or switch active `<session>` |
 | `:AgentTrack detach [session]` | — | Stop background watcher for session |
 | `:AgentTrack fetch [session]` | `<leader>atf` | Wildcard-fetch latest `agent`, `base`, and `notes` refs (auto-switches if active session is empty) |
 | `:AgentTrack review [session]` | `<leader>atr` | Open `Snacks.picker` subcommit review deck (`vim.ui.select` fallback) |
 | `:AgentTrack update` | — | Fetch every session's subcommits and review notes from every known remote (each session's recorded remote + `agent-track.remote`), skipping and reporting unreachable ones; reports what changed |
 | `:AgentTrack list [--raw]` | — | Minimal `Snacks.picker` of every session (`* name ✓n ✗n ·n`); sessions found only on the remote are added asynchronously as `(remote)`. `<CR>` connects the session (active + followed live: only its subcommits and notes are watched and fetched) and opens its review deck. `--raw` prints the local table to `:messages`. Listing itself is read-only |
-| `:AgentTrack open [idx\|sha\|id]` | `<leader>ato` | Open subcommit in single reused `[track]` `:CodeDiff` tab |
+| `:AgentTrack open [idx\|sha\|id]` | `<leader>ato` | Open subcommit in single reused `[review]` `:CodeDiff` tab |
 | `:AgentTrack approve [idx\|sha] [--prefix]` | — | Approve subcommit (or `1..k` watermark with `--prefix`) & push notes |
 | `:AgentTrack reject <idx\|sha> <reason>` | — | Reject subcommit with comment & push notes to `R` |
 | `:AgentTrack sync [approved\|all\|idx\|sha]` | `<leader>ats` | Fail-fast non-intrusive 3-way merge into working tree |
@@ -148,16 +148,16 @@ require("agent-track").setup({
 | `:AgentTrack status [session]` | `<leader>ati` | Show counts, sync tip, and watcher mode |
 | `:AgentTrack clean [session]` | — | Detach watcher and delete all session refs & notes |
 
-### Review Panel (`Snacks.picker`) & `[track]` `:CodeDiff` Tab Keys
+### Review Panel (`Snacks.picker`) & `[review]` `:CodeDiff` Tab Keys
 
 | Context | Key | Action |
 | :--- | :--- | :--- |
-| **Picker (`<leader>atr`)** | `<CR>` | Open selected subcommit in `[track]` `:CodeDiff <parent> <sha>` tab |
+| **Picker (`<leader>atr`)** | `<CR>` | Open selected subcommit in `[review]` `:CodeDiff <parent> <sha>` tab |
 | | `a` / `C` / `A` | Approve / Approve with a comment (prompt) / Prefix-approve `1..idx` |
 | | `x` / `c` | Reject (prompt reason) / Clear to pending |
 | | `s` / `S` / `u` / `r` | Sync approved / Sync prefix up to selected / Undo last sync / Fetch & refresh |
-| | `<c-q>` | Send the (selected or all) subcommits to quickfix: `<CR>`, `:cc`, `:cnext`/`:cprev` there open that subcommit's `[track]` diff |
-| **`[track]` Diff Tab** (read-only, so single letters; `<leader>t*` stay as aliases) | `<D-j>` / `<D-k>` (also `<leader>tj`/`tk`, `]c`/`[c`) | Next / Previous chronological subcommit (reuses single `[track]` tab) |
+| | `<c-q>` | Send the (selected or all) subcommits to quickfix: `<CR>`, `:cc`, `:cnext`/`:cprev` there open that subcommit's `[review]` diff |
+| **`[review]` Diff Tab** (read-only, so single letters; `<leader>t*` stay as aliases) | `<D-j>` / `<D-k>` (also `<leader>tj`/`tk`, `]c`/`[c`) | Next / Previous chronological subcommit (reuses single `[review]` tab) |
 | | `J` / `K` | Next / Previous file in tree order (the same as codediff `next_file`, e.g. `<leader>qj`/`qk`) |
 | | `]f` / `[f` | Next / Previous file in causal `Touch-Order` (the tab opens at `Touch-Order` #1) |
 | | `A` / `<leader>tc` | Approve / Approve with a comment (prompt) — both advance to the next pending subcommit |
@@ -175,7 +175,7 @@ require("agent-track").setup({
 
 ### Subcommit Pane
 
-The `[track]` tab shows every subcommit of the session in a full-width bottom split, like `:botright copen` (explorer-style header and selection colors), so the whole chain stays visible while reading one slice:
+The `[review]` tab shows every subcommit of the session in a full-width bottom split, like `:botright copen` (explorer-style header and selection colors), so the whole chain stays visible while reading one slice:
 
 ```text
  Changes (3)                            │ <old side>           │ <new side>

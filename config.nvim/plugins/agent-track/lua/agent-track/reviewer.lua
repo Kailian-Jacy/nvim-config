@@ -16,7 +16,7 @@ local function track() return require("agent-track") end
 local function pane() return require("agent-track.pane") end
 local function get_cfg()
   local ok, t = pcall(track); local c = ok and t.get_config and t.get_config() or {}; local r = c.reviewer or {}
-  return { tab_prefix = r.tab_prefix or "[track]", reuse_tab = r.reuse_tab ~= false, checkout = r.checkout or "auto", keymaps = vim.tbl_extend("force", DEF_KEYS, r.keymaps or {}) }, c
+  return { tab_prefix = r.tab_prefix or "[review] ", reuse_tab = r.reuse_tab ~= false, checkout = r.checkout or "auto", keymaps = vim.tbl_extend("force", DEF_KEYS, r.keymaps or {}) }, c
 end
 local function ask(p, cb) if #vim.api.nvim_list_uis() > 0 or vim.ui.input ~= BUILTIN_INPUT then return vim.ui.input({ prompt = p }, cb) end; cb("") end
 local function check(r) if type(r) == "table" and r.ok == false and r.error then vim.notify("agent-track: " .. r.error, vim.log.levels.WARN) end; return r end
@@ -221,7 +221,7 @@ local function ensure_setup()
     if vim.t.agent_track_tab and vim.api.nvim_win_get_config(0).relative == "" then install_buf_keymaps(vim.api.nvim_get_current_buf()) end
   end })
   -- codediff swaps a new buffer into the diff window on every file switch, often while the explorer has focus (no
-  -- BufEnter there): install on BufWinEnter for any window of a [track] tab, after codediff's own keymap setup.
+  -- BufEnter there): install on BufWinEnter for any window of a [review] tab, after codediff's own keymap setup.
   vim.api.nvim_create_autocmd("BufWinEnter", { group = S.augroup, callback = function(ev)
     vim.schedule(function()
       if not vim.api.nvim_buf_is_valid(ev.buf) then return end
@@ -286,7 +286,7 @@ local function ensure_setup()
   end })
 end
 --- Send subcommits to the quickfix list (or `opts.win`'s location list). <CR>, :cc and :cnext/:cprev on an
---- entry open that subcommit in the [track] CodeDiff tab. The picker's <c-q> (qflist/qflist_all/loclist) lands here.
+--- entry open that subcommit in the [review] CodeDiff tab. The picker's <c-q> (qflist/qflist_all/loclist) lands here.
 function M.qflist(items, opts)
   opts = opts or {}; ensure_setup()
   local s = opts.session or S.session or require("agent-track.config").resolve_session()
@@ -307,7 +307,7 @@ local function open_view(it, idx, total, touch_idx, file_only)
   S.sha, S.index, S.touch_idx = it.sha, idx, math.max(1, touch_idx)
   local function tag_tab(tab)
     if not tab or not vim.api.nvim_tabpage_is_valid(tab) then return end
-    local tname = rcfg.tab_prefix .. short
+    local tname = rcfg.tab_prefix .. (S.session or "") -- "[review] <session>": the tab is the session's review, not one sha
     vim.t[tab].agent_track_tab, vim.t[tab].agent_track_header, vim.t[tab].agent_track_tabname, vim.t[tab].agent_track_sha, vim.t[tab].agent_track_touch_file = true, header, tname, it.sha, cur_file
     vim.fn.settabvar(vim.api.nvim_tabpage_get_number(tab), "tabname", tname)
     local okp, perr = pcall(function() pane().show(tab, { session = S.session, root = S.root, sha = it.sha, items = S.items }) end)
@@ -333,7 +333,7 @@ local function open_view(it, idx, total, touch_idx, file_only)
       if ev.data and ev.data.tabpage and vim.api.nvim_tabpage_is_valid(ev.data.tabpage) then opened = true; finish(ev.data.tabpage) end
     end })
     -- Always the explorer form: `:CodeDiff file <rev> <rev> <path>` is a usage error in codediff (nothing opens, and the
-    -- [track] tab closed above left you on a [No Name] buffer). A file-only request reopens the explorer at that file.
+    -- [review] tab closed above left you on a [No Name] buffer). A file-only request reopens the explorer at that file.
     -- With the working tree checked out at the subcommit, diff parent vs WORKING: the new side is then the real file.
     local on_disk = checkout_for(it, rcfg.checkout)
     local ok, err = pcall(vim.cmd, on_disk and ("CodeDiff " .. parent) or ("CodeDiff " .. parent .. " " .. it.sha))
@@ -394,7 +394,7 @@ local function goto_comment(x, session)
   local tries, stable, last = 0, 0, nil
   local function place()
     tries = tries + 1
-    local tab = S.tab -- M.open replaces the [track] tab (reuse_tab), so resolve it on every poll
+    local tab = S.tab -- M.open replaces the [review] tab (reuse_tab), so resolve it on every poll
     local okl, lc = pcall(require, "codediff.ui.lifecycle"); local s = okl and tab and vim.api.nvim_tabpage_is_valid(tab) and vim.t[tab].agent_track_sha == x.it.sha and lc.get_session(tab) or nil
     local ex = s and lc.get_explorer(tab)
     local w = s and ((x.c.side == "old" and s.layout ~= "inline") and s.original_win or s.modified_win)
